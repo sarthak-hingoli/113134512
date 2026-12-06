@@ -1,0 +1,34 @@
+FROM python:3.11-slim
+
+# Prevent Python from writing .pyc files and enable unbuffered output
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=8000
+
+# Minimal OS deps (curl for healthcheck, ca-certificates for TLS to Telegram)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install Python deps first (better layer caching)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy app source
+COPY aitosave.py .
+
+# SQLite archive lives here — mount a volume to persist it
+RUN mkdir -p /data
+ENV ARCHIVE_DB_PATH=/data/telerelay_archive.db
+
+EXPOSE 8000
+
+# Basic container healthcheck (hits a real route)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT}/api/config/defaults" || exit 1
+
+CMD ["sh", "-c", "uvicorn aitosave:app --host 0.0.0.0 --port ${PORT}"]
